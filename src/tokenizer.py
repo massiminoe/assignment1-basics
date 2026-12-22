@@ -1,6 +1,9 @@
 import time
 import regex as re
 import os
+from typing import BinaryIO
+import multiprocessing as mp
+from collections import defaultdict
 
 # pre-tokenizer regex
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
@@ -58,7 +61,7 @@ def train_bpe_v1(
             pre_token = pre_token.group().encode("utf-8")  # bytes
             pre_token = tuple(bytes((b,)) for b in pre_token)  # tuple
             frequency_table[pre_token] = frequency_table.get(pre_token, 0) + 1
-    print(f'pre_tokenize: {time.perf_counter() - start:.2f}s')
+    print(f"pre_tokenize: {time.perf_counter() - start:.2f}s")
 
     # big, do the merging
     start = time.perf_counter()
@@ -67,7 +70,7 @@ def train_bpe_v1(
     m2b_times = []
     merges: list[tuple[bytes, bytes]] = []
     while curr_vocab_size < vocab_size:
-        
+
         # regenerate it every time for now
         start_m1 = time.perf_counter()
         pair_frequencies: dict[tuple[bytes, bytes], int] = {}
@@ -82,7 +85,9 @@ def train_bpe_v1(
         top_pair = max([(count, pair) for (pair, count) in pair_frequencies.items()])[1]
         m2a_times.append(time.perf_counter() - start_m2a)
         top_pair_bytes = top_pair[0] + top_pair[1]
-        updates: list[tuple[tuple[bytes], tuple[bytes]]] = [] # old pre_token, new pre_token
+        updates: list[tuple[tuple[bytes], tuple[bytes]]] = (
+            []
+        )  # old pre_token, new pre_token
         start_m2b = time.perf_counter()
         for pre_token, count in frequency_table.items():
             # check if top_pair is in pre_token
@@ -103,7 +108,7 @@ def train_bpe_v1(
             if merged:
                 updates.append((pre_token, tuple(new_pre_token)))
         m2b_times.append(time.perf_counter() - start_m2b)
-            
+
         # perform the updates
         for old, new in updates:
             frequency_table[new] = frequency_table[old]
@@ -111,20 +116,175 @@ def train_bpe_v1(
         merges.append(top_pair)
         vocab[curr_vocab_size] = top_pair_bytes
         curr_vocab_size += 1
-        
-    print(f'm1 total: {sum(m1_times):.2f}s')
-    print(f'm2a total: {sum(m2a_times):.2f}s')
-    print(f'm2b total: {sum(m2b_times):.2f}s')
-    print(f'merge time: {time.perf_counter() - start:.2f}s')
+
+    print(f"m1 total: {sum(m1_times):.2f}s")
+    print(f"m2a total: {sum(m2a_times):.2f}s")
+    print(f"m2b total: {sum(m2b_times):.2f}s")
+    print(f"merge time: {time.perf_counter() - start:.2f}s")
 
     return vocab, merges
 
 
+###### V2 start
+
+
+# let's use this directly from the reference.
+def find_chunk_boundaries(
+    file: BinaryIO,
+    desired_num_chunks: int,
+    split_special_token: bytes,
+) -> list[int]:
+    """
+    Chunk the file into parts that can be counted independently.
+    May return fewer chunks if the boundaries end up overlapping.
+    """
+    assert isinstance(
+        split_special_token, bytes
+    ), "Must represent special token as a bytestring"
+
+    # Get total file size in bytes
+    file.seek(0, os.SEEK_END)
+    file_size = file.tell()
+    file.seek(0)
+
+    chunk_size = file_size // desired_num_chunks
+
+    # Initial guesses for chunk boundary locations, uniformly spaced
+    # Chunks start on previous index, don't include last index
+    chunk_boundaries = [i * chunk_size for i in range(desired_num_chunks + 1)]
+    chunk_boundaries[-1] = file_size
+
+    mini_chunk_size = 4096  # Read ahead by 4k bytes at a time
+
+    for bi in range(1, len(chunk_boundaries) - 1):
+        initial_position = chunk_boundaries[bi]
+        file.seek(initial_position)  # Start at boundary guess
+        while True:
+            mini_chunk = file.read(mini_chunk_size)  # Read a mini chunk
+
+            # If EOF, this boundary should be at the end of the file
+            if mini_chunk == b"":
+                chunk_boundaries[bi] = file_size
+                break
+
+            # Find the special token in the mini chunk
+            found_at = mini_chunk.find(split_special_token)
+            if found_at != -1:
+                chunk_boundaries[bi] = initial_position + found_at
+                break
+            initial_position += mini_chunk_size
+
+    # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
+    return sorted(set(chunk_boundaries))
+
+
+def pre_tokenize_chunk(args: tuple) -> dict[str, int]:
+    """"""
+    # unpack
+    input_path: str | os.PathLike
+    special_tokens: list[str]
+    chunk_start: int
+    chunk_end: int
+    input_path, special_tokens, chunk_start, chunk_end = args
+
+    with open(input_path, "rb") as f:
+        f.seek(chunk_start)
+        chunk = f.read(chunk_end - chunk_start).decode("utf-8", errors="strict")
+
+    # now split chunk on special tokens
+    special_token_pattern = "|".join(
+        map(re.escape, sorted(special_tokens, key=len, reverse=True))
+    )
+    frequency_table: dict[str, int] = {}
+    for part in re.split(special_token_pattern, chunk):
+        for pre_token in re.finditer(PAT, part):
+            pre_token = pre_token.group()
+            frequency_table[pre_token] = frequency_table.get(pre_token, 0) + 1
+
+    return frequency_table
+
+
+def pre_tokenize_v2(
+    input_path: str | os.PathLike,
+    special_tokens: list[str],
+    num_processes: int = 4,
+    num_chunks: int = 64,
+) -> dict[tuple[bytes, ...], int]:
+    """Let's put it in a function this time
+    known limitations:
+    - expects > 0 special tokens
+    - special token 0 must be present
+    - may not work if special token 0 is a substring of another special token
+    """
+    frequency_table: dict[str, int] = defaultdict(int)
+    
+    with open(input_path, "rb") as f:
+        split_special_token = special_tokens[0].encode("utf-8")
+        boundaries = find_chunk_boundaries(f, num_chunks, split_special_token)
+
+    args = []
+    for i in range(len(boundaries) - 1):
+        args.append((input_path, special_tokens, boundaries[i], boundaries[i + 1]))
+    with mp.Pool(num_processes) as pool:
+        for result in pool.imap_unordered(pre_tokenize_chunk, args):
+            for pre_token, count in result.items():
+                frequency_table[pre_token] += count
+
+    # now convert str to bytes - deferred computation
+    frequency_table_bytes: dict[tuple[bytes, ...], int] = {}
+    for pre_token, count in frequency_table.items():
+        pre_token = pre_token.encode("utf-8")  # bytes
+        pre_token = tuple(bytes((b,)) for b in pre_token)  # tuple
+        frequency_table_bytes[pre_token] = count
+
+    return frequency_table_bytes
+
+
+def train_bpe_v2(
+    input_path: str | os.PathLike,
+    vocab_size: int,
+    special_tokens: list[str],
+    **kwargs,
+) -> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
+    """Given the path to an input corpus, run train a BPE tokenizer and
+    output its vocabulary and merges.
+
+    Args:
+        input_path (str | os.PathLike): Path to BPE tokenizer training data.
+        vocab_size (int): Total number of items in the tokenizer's vocabulary (including special tokens).
+        special_tokens (list[str]): A list of string special tokens to be added to the tokenizer vocabulary.
+            These strings will never be split into multiple tokens, and will always be
+            kept as a single token. If these special tokens occur in the `input_path`,
+            they are treated as any other string.
+
+    Returns:
+        tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
+            vocab:
+                The trained tokenizer vocabulary, a mapping from int (token ID in the vocabulary)
+                to bytes (token bytes)
+            merges:
+                BPE merges. Each list item is a tuple of bytes (<token1>, <token2>),
+                representing that <token1> was merged with <token2>.
+                Merges are ordered by order of creation.
+    """
+    # init vocab
+    vocab: dict[int, bytes] = {}
+    for i in range(256):
+        vocab[i] = bytes((i,))
+    curr_vocab_size = 256
+    for token in special_tokens:
+        vocab[curr_vocab_size] = token.encode("utf-8")
+        curr_vocab_size += 1
+
+    frequency_table = pre_tokenize_v2(input_path, special_tokens)
+    print(frequency_table)
+
+
 if __name__ == "__main__":
     start = time.perf_counter()
-    train_bpe_v1(
+    train_bpe_v2(
         input_path="./data/TinyStoriesV2-GPT4-valid.txt",
         vocab_size=10000,
         special_tokens=["<|endoftext|>"],
     )
-    print(f'total: {time.perf_counter() - start:.2f}s')
+    print(f"total: {time.perf_counter() - start:.2f}s")
