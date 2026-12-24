@@ -277,7 +277,69 @@ def train_bpe_v2(
         curr_vocab_size += 1
 
     frequency_table = pre_tokenize_v2(input_path, special_tokens)
-    print(frequency_table)
+    
+    #### 
+    # big, do the merging
+    start = time.perf_counter()
+    m1_times = []
+    m2a_times = []
+    m2b_times = []
+    merges: list[tuple[bytes, bytes]] = []
+    while curr_vocab_size < vocab_size:
+
+        # regenerate it every time for now
+        start_m1 = time.perf_counter()
+        pair_frequencies: dict[tuple[bytes, bytes], int] = {}
+        for pre_token, count in frequency_table.items():
+            for i in range(len(pre_token) - 1):
+                pair = (pre_token[i], pre_token[i + 1])
+                pair_frequencies[pair] = pair_frequencies.get(pair, 0) + count
+        m1_times.append(time.perf_counter() - start_m1)
+
+        # get most common and merge
+        start_m2a = time.perf_counter()
+        top_pair = max([(count, pair) for (pair, count) in pair_frequencies.items()])[1]
+        m2a_times.append(time.perf_counter() - start_m2a)
+        top_pair_bytes = top_pair[0] + top_pair[1]
+        updates: list[tuple[tuple[bytes], tuple[bytes]]] = (
+            []
+        )  # old pre_token, new pre_token
+        start_m2b = time.perf_counter()
+        for pre_token, count in frequency_table.items():
+            # check if top_pair is in pre_token
+            new_pre_token = []
+            i = 0
+            merged = False
+            while i < len(pre_token):
+                # if merge
+                if (i < len(pre_token) - 1) and (
+                    (pre_token[i], pre_token[i + 1]) == top_pair
+                ):
+                    new_pre_token.append(top_pair_bytes)
+                    i += 2
+                    merged = True
+                else:  # no merge
+                    new_pre_token.append(pre_token[i])
+                    i += 1
+            if merged:
+                updates.append((pre_token, tuple(new_pre_token)))
+        m2b_times.append(time.perf_counter() - start_m2b)
+
+        # perform the updates
+        for old, new in updates:
+            frequency_table[new] = frequency_table[old]
+            del frequency_table[old]
+        merges.append(top_pair)
+        vocab[curr_vocab_size] = top_pair_bytes
+        curr_vocab_size += 1
+
+    print(f"m1 total: {sum(m1_times):.2f}s")
+    print(f"m2a total: {sum(m2a_times):.2f}s")
+    print(f"m2b total: {sum(m2b_times):.2f}s")
+    print(f"merge time: {time.perf_counter() - start:.2f}s")
+    ####
+    
+    return vocab, merges
 
 
 if __name__ == "__main__":
