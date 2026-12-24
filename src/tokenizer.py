@@ -217,7 +217,7 @@ def pre_tokenize_v2(
     - may not work if special token 0 is a substring of another special token
     """
     frequency_table: dict[str, int] = defaultdict(int)
-    
+
     with open(input_path, "rb") as f:
         split_special_token = special_tokens[0].encode("utf-8")
         boundaries = find_chunk_boundaries(f, num_chunks, split_special_token)
@@ -276,40 +276,47 @@ def train_bpe_v2(
         vocab[curr_vocab_size] = token.encode("utf-8")
         curr_vocab_size += 1
 
+    start = time.perf_counter()
     frequency_table = pre_tokenize_v2(input_path, special_tokens)
-    
-    #### 
+    print(f"pre_tokenize time: {time.perf_counter() - start:.2f}s")
+
+    ####
     # big, do the merging
     start = time.perf_counter()
-    m1_times = []
+
+    # Generate the full pair frequencies once
+    # Maintain index of pair, list of pre_tokens
+    start_m1 = time.perf_counter()
+    pair_index: dict[tuple[bytes, bytes], set[tuple[bytes]]] = defaultdict(set)
+    pair_frequencies: dict[tuple[bytes, bytes], int] = defaultdict(int)
+    for pre_token, count in frequency_table.items():
+        for i in range(len(pre_token) - 1):
+            pair = (pre_token[i], pre_token[i + 1])
+            pair_frequencies[pair] += count
+            pair_index[pair].add(pre_token)
+    print(f"m1 time: {time.perf_counter() - start_m1:.2f}s")
+
+    # big work
     m2a_times = []
     m2b_times = []
     merges: list[tuple[bytes, bytes]] = []
     while curr_vocab_size < vocab_size:
 
-        # regenerate it every time for now
-        start_m1 = time.perf_counter()
-        pair_frequencies: dict[tuple[bytes, bytes], int] = {}
-        for pre_token, count in frequency_table.items():
-            for i in range(len(pre_token) - 1):
-                pair = (pre_token[i], pre_token[i + 1])
-                pair_frequencies[pair] = pair_frequencies.get(pair, 0) + count
-        m1_times.append(time.perf_counter() - start_m1)
-
         # get most common and merge
         start_m2a = time.perf_counter()
         top_pair = max([(count, pair) for (pair, count) in pair_frequencies.items()])[1]
-        m2a_times.append(time.perf_counter() - start_m2a)
         top_pair_bytes = top_pair[0] + top_pair[1]
-        updates: list[tuple[tuple[bytes], tuple[bytes]]] = (
-            []
-        )  # old pre_token, new pre_token
+        m2a_times.append(time.perf_counter() - start_m2a)
+
+        # now update any pre_tokens including the top pair
         start_m2b = time.perf_counter()
-        for pre_token, count in frequency_table.items():
-            # check if top_pair is in pre_token
+        pair_index_removals = []  # pair, pre_token
+        pair_index_additions = []  # pair, pre_token
+        for pre_token in pair_index[top_pair]:
+
+            # 1. create new_pre_token
             new_pre_token = []
             i = 0
-            merged = False
             while i < len(pre_token):
                 # if merge
                 if (i < len(pre_token) - 1) and (
@@ -317,28 +324,46 @@ def train_bpe_v2(
                 ):
                     new_pre_token.append(top_pair_bytes)
                     i += 2
-                    merged = True
                 else:  # no merge
                     new_pre_token.append(pre_token[i])
                     i += 1
-            if merged:
-                updates.append((pre_token, tuple(new_pre_token)))
+            new_pre_token = tuple(new_pre_token)
+
+            # 2. remove old pre_token from accounting
+            count = frequency_table[pre_token]
+            for i in range(len(pre_token) - 1):
+                pair = (pre_token[i], pre_token[i + 1])
+                if pair_frequencies[pair] == count:
+                    del pair_frequencies[pair]
+                else:
+                    pair_frequencies[pair] -= count
+                pair_index_removals.append([pair, pre_token])
+            del frequency_table[pre_token]
+
+            # 3. add new pre_token to accounting
+            for i in range(len(new_pre_token) - 1):
+                pair = (new_pre_token[i], new_pre_token[i + 1])
+                pair_frequencies[pair] += count
+                pair_index_additions.append([pair, new_pre_token])
+            frequency_table[new_pre_token] = count
+
+        # update the index now we are done iterating
+        for pair, pre_token in pair_index_removals:
+            pair_index[pair].discard(pre_token)
+        for pair, pre_token in pair_index_additions:
+            pair_index[pair].add(pre_token)
+
         m2b_times.append(time.perf_counter() - start_m2b)
 
-        # perform the updates
-        for old, new in updates:
-            frequency_table[new] = frequency_table[old]
-            del frequency_table[old]
         merges.append(top_pair)
         vocab[curr_vocab_size] = top_pair_bytes
         curr_vocab_size += 1
 
-    print(f"m1 total: {sum(m1_times):.2f}s")
     print(f"m2a total: {sum(m2a_times):.2f}s")
     print(f"m2b total: {sum(m2b_times):.2f}s")
     print(f"merge time: {time.perf_counter() - start:.2f}s")
     ####
-    
+
     return vocab, merges
 
 
