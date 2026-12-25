@@ -1,12 +1,48 @@
 import time
+import heapq
 import regex as re
 import os
 from typing import BinaryIO
 import multiprocessing as mp
 from collections import defaultdict
 
+from tqdm import tqdm
+
 # pre-tokenizer regex
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+
+
+# need this for efficient m2a
+class HeapqEntry:
+    def __init__(self, priority, item):
+        self.priority = priority
+        self.item = item
+
+    def __lt__(a, b):
+        # this is a bit backwards since we want to return max
+        if a.priority < b.priority:
+            return False
+        elif b.priority < a.priority:
+            return True
+        else:  # lexicographic tiebreak
+            return a.item > b.item
+
+
+class MaxIndexedPriorityQueue:
+    def __init__(self, valid_priorities):
+        self.heap = []
+        self.valid_priorities = valid_priorities  # this is source of truth
+
+    def push(self, item, priority):
+        # use negative for max
+        entry = HeapqEntry(priority, item)
+        heapq.heappush(self.heap, entry)
+
+    def pop_max(self):
+        while self.heap:
+            entry: HeapqEntry = heapq.heappop(self.heap)
+            if self.valid_priorities.get(entry.item) == entry.priority:
+                return entry.item, entry.priority
 
 
 def train_bpe_v1(
@@ -289,10 +325,12 @@ def train_bpe_v2(
     start_m1 = time.perf_counter()
     pair_index: dict[tuple[bytes, bytes], set[tuple[bytes]]] = defaultdict(set)
     pair_frequencies: dict[tuple[bytes, bytes], int] = defaultdict(int)
+    pq = MaxIndexedPriorityQueue(valid_priorities=pair_frequencies)
     for pre_token, count in frequency_table.items():
         for i in range(len(pre_token) - 1):
             pair = (pre_token[i], pre_token[i + 1])
             pair_frequencies[pair] += count
+            pq.push(pair, pair_frequencies[pair])
             pair_index[pair].add(pre_token)
     print(f"m1 time: {time.perf_counter() - start_m1:.2f}s")
 
@@ -300,64 +338,70 @@ def train_bpe_v2(
     m2a_times = []
     m2b_times = []
     merges: list[tuple[bytes, bytes]] = []
-    while curr_vocab_size < vocab_size:
+    with tqdm(total=vocab_size, desc='Vocab size') as pbar:
+        pbar.update(curr_vocab_size)
+        while curr_vocab_size < vocab_size:
 
-        # get most common and merge
-        start_m2a = time.perf_counter()
-        top_pair = max([(count, pair) for (pair, count) in pair_frequencies.items()])[1]
-        top_pair_bytes = top_pair[0] + top_pair[1]
-        m2a_times.append(time.perf_counter() - start_m2a)
+            # get most common and merge
+            start_m2a = time.perf_counter()
+            top_pair = pq.pop_max()[0]
+            # top_pair = max([(count, pair) for (pair, count) in pair_frequencies.items()])[1]
+            top_pair_bytes = top_pair[0] + top_pair[1]
+            m2a_times.append(time.perf_counter() - start_m2a)
 
-        # now update any pre_tokens including the top pair
-        start_m2b = time.perf_counter()
-        pair_index_removals = []  # pair, pre_token
-        pair_index_additions = []  # pair, pre_token
-        for pre_token in pair_index[top_pair]:
+            # now update any pre_tokens including the top pair
+            start_m2b = time.perf_counter()
+            pair_index_removals = []  # pair, pre_token
+            pair_index_additions = []  # pair, pre_token
+            for pre_token in pair_index[top_pair]:
 
-            # 1. create new_pre_token
-            new_pre_token = []
-            i = 0
-            while i < len(pre_token):
-                # if merge
-                if (i < len(pre_token) - 1) and (
-                    (pre_token[i], pre_token[i + 1]) == top_pair
-                ):
-                    new_pre_token.append(top_pair_bytes)
-                    i += 2
-                else:  # no merge
-                    new_pre_token.append(pre_token[i])
-                    i += 1
-            new_pre_token = tuple(new_pre_token)
+                # 1. create new_pre_token
+                new_pre_token = []
+                i = 0
+                while i < len(pre_token):
+                    # if merge
+                    if (i < len(pre_token) - 1) and (
+                        (pre_token[i], pre_token[i + 1]) == top_pair
+                    ):
+                        new_pre_token.append(top_pair_bytes)
+                        i += 2
+                    else:  # no merge
+                        new_pre_token.append(pre_token[i])
+                        i += 1
+                new_pre_token = tuple(new_pre_token)
 
-            # 2. remove old pre_token from accounting
-            count = frequency_table[pre_token]
-            for i in range(len(pre_token) - 1):
-                pair = (pre_token[i], pre_token[i + 1])
-                if pair_frequencies[pair] == count:
-                    del pair_frequencies[pair]
-                else:
-                    pair_frequencies[pair] -= count
-                pair_index_removals.append([pair, pre_token])
-            del frequency_table[pre_token]
+                # 2. remove old pre_token from accounting
+                count = frequency_table[pre_token]
+                for i in range(len(pre_token) - 1):
+                    pair = (pre_token[i], pre_token[i + 1])
+                    if pair_frequencies[pair] == count:
+                        del pair_frequencies[pair]
+                    else:
+                        pair_frequencies[pair] -= count
+                        pq.push(pair, pair_frequencies[pair])
+                    pair_index_removals.append([pair, pre_token])
+                del frequency_table[pre_token]
 
-            # 3. add new pre_token to accounting
-            for i in range(len(new_pre_token) - 1):
-                pair = (new_pre_token[i], new_pre_token[i + 1])
-                pair_frequencies[pair] += count
-                pair_index_additions.append([pair, new_pre_token])
-            frequency_table[new_pre_token] = count
+                # 3. add new pre_token to accounting
+                for i in range(len(new_pre_token) - 1):
+                    pair = (new_pre_token[i], new_pre_token[i + 1])
+                    pair_frequencies[pair] += count
+                    pq.push(pair, pair_frequencies[pair])
+                    pair_index_additions.append([pair, new_pre_token])
+                frequency_table[new_pre_token] = count
 
-        # update the index now we are done iterating
-        for pair, pre_token in pair_index_removals:
-            pair_index[pair].discard(pre_token)
-        for pair, pre_token in pair_index_additions:
-            pair_index[pair].add(pre_token)
+            # update the index now we are done iterating
+            for pair, pre_token in pair_index_removals:
+                pair_index[pair].discard(pre_token)
+            for pair, pre_token in pair_index_additions:
+                pair_index[pair].add(pre_token)
 
-        m2b_times.append(time.perf_counter() - start_m2b)
+            m2b_times.append(time.perf_counter() - start_m2b)
 
-        merges.append(top_pair)
-        vocab[curr_vocab_size] = top_pair_bytes
-        curr_vocab_size += 1
+            merges.append(top_pair)
+            vocab[curr_vocab_size] = top_pair_bytes
+            curr_vocab_size += 1
+            pbar.update()
 
     print(f"m2a total: {sum(m2a_times):.2f}s")
     print(f"m2b total: {sum(m2b_times):.2f}s")
@@ -369,9 +413,17 @@ def train_bpe_v2(
 
 if __name__ == "__main__":
     start = time.perf_counter()
-    train_bpe_v2(
+    vocab, merges = train_bpe_v2(
         input_path="./data/TinyStoriesV2-GPT4-valid.txt",
         vocab_size=10000,
         special_tokens=["<|endoftext|>"],
     )
     print(f"total: {time.perf_counter() - start:.2f}s")
+    # print longest token
+    max_len = -1
+    longest_token = None
+    for token in vocab.values():
+        if len(token) > max_len:
+            longest_token = token
+            max_len = len(token)
+    print(f"Longest token: {longest_token}")
