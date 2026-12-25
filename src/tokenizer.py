@@ -243,7 +243,7 @@ def pre_tokenize_chunk(args: tuple) -> dict[str, int]:
 def pre_tokenize_v2(
     input_path: str | os.PathLike,
     special_tokens: list[str],
-    num_processes: int = 4,
+    num_processes: int = 8,
     num_chunks: int = 64,
 ) -> dict[tuple[bytes, ...], int]:
     """Let's put it in a function this time
@@ -414,7 +414,8 @@ def train_bpe_v2(
 if __name__ == "__main__":
     start = time.perf_counter()
     vocab, merges = train_bpe_v2(
-        input_path="./data/TinyStoriesV2-GPT4-valid.txt",
+        # input_path="./data/TinyStoriesV2-GPT4-valid.txt",
+        input_path="./data/TinyStoriesV2-GPT4-train.txt",
         vocab_size=10000,
         special_tokens=["<|endoftext|>"],
     )

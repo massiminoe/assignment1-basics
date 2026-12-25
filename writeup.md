@@ -36,3 +36,53 @@ E.g., `b'\xe3\x81\x93'` which is `こ`.
 
 This is the two-byte prefix of a three-byte character which is necessarily not a valid character
 on its own.
+
+### 2.5 
+
+#### train_bpe_tinystories
+
+(a)
+
+Ran in total of 30s on my Macbook. Peak memory consumption ~350MB. Longest token was `b' accomplishment'`!
+
+```
+max@Mac assignment1-basics % uv run /usr/bin/time -l python src/tokenizer.py
+pre_tokenize time: 16.36s
+m1 time: 0.24s
+Vocab size: 100%|█████████████████████████████████████████████████████████████████████████████████████████| 10000/10000 [00:13<00:00, 752.56it/s]
+m2a total: 7.44s
+m2b total: 5.84s
+merge time: 13.53s
+total: 29.99s
+Longest token: b' accomplishment'
+       30.06 real       139.80 user         1.60 sys
+           550551552  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              382331  page reclaims
+                   7  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 454  voluntary context switches
+               65886  involuntary context switches
+         90784394029  instructions retired
+         59707708425  cycles elapsed
+           345654016  peak memory footprint
+```
+
+(b)
+
+Pre-tokenization took the longest (16.36s). This was parallelised across 8 processes, otherwise pretty simple.
+
+A number of optimisations were implemented for the "merging" steps; previously were the bottleneck.
+
+
+#### train_bpe_expts_owt
+
+Don't have quite enough RAM to run the full OpenWebText train set. I do expect it would meet
+the requirements (and time comfortably), but not going to rent a machine for this one.
