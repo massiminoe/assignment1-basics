@@ -1,8 +1,9 @@
 import time
 import heapq
+import json
 import regex as re
 import os
-from typing import BinaryIO
+from typing import BinaryIO, Iterable, Iterator
 import multiprocessing as mp
 from collections import defaultdict
 
@@ -43,6 +44,141 @@ class MaxIndexedPriorityQueue:
             entry: HeapqEntry = heapq.heappop(self.heap)
             if self.valid_priorities.get(entry.item) == entry.priority:
                 return entry.item, entry.priority
+
+
+class Tokenizer:
+
+    def __init__(
+        self,
+        vocab: dict[int, bytes],
+        merges: list[tuple[bytes, bytes]],
+        special_tokens: list[str] | None = None,
+    ):
+        """Given a vocabulary, a list of merges, and a list of special tokens,
+        return a BPE tokenizer that uses the provided vocab, merges, and special tokens.
+
+        Args:
+            vocab (dict[int, bytes]): The tokenizer vocabulary, a mapping from int (token ID in the vocabulary)
+                to bytes (token bytes)
+            merges (list[tuple[bytes, bytes]]): BPE merges. Each list item is a tuple of bytes (<token1>, <token2>),
+                representing that <token1> was merged with <token2>.
+                Merges are ordered by order of creation.
+            special_tokens (list[str] | None): A list of string special tokens for the tokenizer. These strings will never
+                be split into multiple tokens, and will always be kept as a single token.
+
+        Returns:
+            A BPE tokenizer that uses the provided vocab, merges, and special tokens.
+        """
+        self.id2token = vocab
+        self.token2id = {token: _id for _id, token in self.id2token.items()}
+        self.merges = merges
+        self.merge_index = Tokenizer.build_merge_index(merges)
+        self.special_tokens = special_tokens
+
+    @staticmethod
+    def build_merge_index(
+        merges: list[tuple[bytes, bytes]],
+    ) -> dict[tuple[bytes, bytes], int]:
+        merge_index = {}
+        for i, merge in enumerate(merges):
+            merge_index[merge] = i
+        return merge_index
+
+    @classmethod
+    def from_files(cls, vocab_filepath, merges_filepath, special_tokens=None):
+        # read vocab
+        with open(vocab_filepath) as f:
+            vocab_raw: dict[str, int] = json.load(f)
+        vocab = {
+            token_id: token.encode("utf-8") for token, token_id in vocab_raw.items()
+        }
+
+        # read merges
+        merges = []
+        with open(merges_filepath) as f:
+            for line in f.readlines():
+                left, right = line.rstrip("\n").split(" ")
+                merges.append((left.encode("utf-8"), right.encode("utf-8")))
+
+        # instantiate
+        return cls(vocab=vocab, merges=merges, special_tokens=special_tokens)
+
+    def encode(self, text: str) -> list[int]:
+
+        # 1. pre-tokenize
+        if self.special_tokens is not None and len(self.special_tokens) > 0:
+            special_token_pattern = "|".join(
+                map(re.escape, sorted(self.special_tokens, key=len, reverse=True))
+            )
+            # add parentheses so we also get returned the capturing groups.
+            special_token_pattern = "(" + special_token_pattern + ")"
+            parts = re.split(special_token_pattern, text)
+        else:
+            parts = [text]
+        pre_tokens: list[tuple[bool, tuple[bytes]]] = []
+        is_special = False
+        for part in parts:
+            if is_special:
+                special_token = (part.encode("utf-8"),)
+                pre_tokens.append((is_special, special_token))
+            else:
+                for pre_token in re.finditer(PAT, part):
+                    pre_token = pre_token.group().encode("utf-8")  # bytes
+                    pre_token = tuple(bytes((b,)) for b in pre_token)  # tuple
+                    pre_tokens.append((is_special, pre_token))
+            is_special = not is_special  # alternate per the capture groups
+
+        for i, (is_special, pre_token) in enumerate(pre_tokens):
+            if is_special:
+                continue
+            merged = True
+            while merged:
+                merged = False
+                top_j = None
+                top_pair = None
+                top_priority = 1e8  #
+                j = 0
+                while j < len(pre_token) - 1:
+                    pair = (pre_token[j], pre_token[j + 1])
+                    if (
+                        pair in self.merge_index
+                        and self.merge_index[pair] < top_priority
+                    ):
+                        top_pair = pair
+                        top_j = j
+                        top_priority = self.merge_index[pair]
+                    j += 1
+
+                if top_pair is not None:
+                    new_pre_token = (
+                        pre_token[:top_j]
+                        + (pre_token[top_j] + pre_token[top_j + 1],)
+                        + pre_token[top_j + 2 :]
+                    )
+                    pre_token = new_pre_token
+                    merged = True
+            pre_tokens[i] = (is_special, pre_token)
+
+        # 3. now we can convert all tokens to their ids
+        result: list[int] = []
+        for _, pre_token in pre_tokens:
+            for token in pre_token:
+                result.append(self.token2id[token])
+
+        return result
+
+    def encode_iterable(self, iterable: Iterable[str]) -> Iterator[int]:
+        for chunk in iterable:
+            yield from self.encode(chunk)
+
+    def decode(self, ids: list[int]) -> str:
+        tokens: list[bytes] = []
+        for _id in ids:
+            tokens.append(self.id2token[_id])
+        return b"".join(tokens).decode("utf-8", errors="replace")
+
+
+#####
 
 
 def train_bpe_v1(
@@ -338,14 +474,13 @@ def train_bpe_v2(
     m2a_times = []
     m2b_times = []
     merges: list[tuple[bytes, bytes]] = []
-    with tqdm(total=vocab_size, desc='Vocab size') as pbar:
+    with tqdm(total=vocab_size, desc="Vocab size") as pbar:
         pbar.update(curr_vocab_size)
         while curr_vocab_size < vocab_size:
 
             # get most common and merge
             start_m2a = time.perf_counter()
             top_pair = pq.pop_max()[0]
-            # top_pair = max([(count, pair) for (pair, count) in pair_frequencies.items()])[1]
             top_pair_bytes = top_pair[0] + top_pair[1]
             m2a_times.append(time.perf_counter() - start_m2a)
 
