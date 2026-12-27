@@ -7,6 +7,8 @@ from typing import BinaryIO, Iterable, Iterator
 import multiprocessing as mp
 from collections import defaultdict
 
+from common import gpt2_unicode_to_bytes
+
 from tqdm import tqdm
 
 # pre-tokenizer regex
@@ -90,7 +92,8 @@ class Tokenizer:
         with open(vocab_filepath) as f:
             vocab_raw: dict[str, int] = json.load(f)
         vocab = {
-            token_id: token.encode("utf-8") for token, token_id in vocab_raw.items()
+            token_id: gpt2_unicode_to_bytes(token)
+            for token, token_id in vocab_raw.items()
         }
 
         # read merges
@@ -98,7 +101,9 @@ class Tokenizer:
         with open(merges_filepath) as f:
             for line in f.readlines():
                 left, right = line.rstrip("\n").split(" ")
-                merges.append((left.encode("utf-8"), right.encode("utf-8")))
+                left = gpt2_unicode_to_bytes(left)
+                right = gpt2_unicode_to_bytes(right)
+                merges.append((left, right))
 
         # instantiate
         return cls(vocab=vocab, merges=merges, special_tokens=special_tokens)
