@@ -2,6 +2,7 @@
 For working through 2.7
 """
 
+import os
 import json
 import time
 
@@ -51,9 +52,45 @@ def train_and_save_bpe(input_path: str, vocab_size: int, special_tokens: list[st
     save_merges(merges, output_path_merges)
 
 
+def save_reduced_dataset(
+    input_path="./data/owt_train.txt",
+    target_mb: int = 1_000,
+    special_tokens: list[str] = ["<|endoftext|>"],
+):
+    """
+    For trying to work with the owt data with limited memory.
+    """
+    
+    with open(input_path, "rb") as f:
+        # Get total file size in bytes
+        f.seek(0, os.SEEK_END)
+        file_size = f.tell()
+        f.seek(0)
+
+        num_chunks = file_size // (target_mb * 1024 * 1024) or 1
+
+        split_special_token = special_tokens[0].encode("utf-8")
+        boundaries = tokenizer.find_chunk_boundaries(f, num_chunks, split_special_token)
+        reduced_boundary = boundaries[1]
+
+        f.seek(0)
+        reduced_dataset = f.read(reduced_boundary)
+
+    output_path = input_path.removesuffix(".txt") + f"_{target_mb}.txt"
+    with open(output_path, "wb") as f:
+        f.write(reduced_dataset)
+
+
 if __name__ == "__main__":
+    # save_reduced_dataset(
+    #     input_path="./data/owt_train.txt",
+    #     target_mb=1000,
+    #     special_tokens=["<|endoftext|>"],
+    # )
     train_and_save_bpe(
-        input_path="./data/TinyStoriesV2-GPT4-train.txt",
-        vocab_size=10000,
+        # input_path="./data/TinyStoriesV2-GPT4-train.txt",
+        # vocab_size=10000,
+        input_path="./data/owt_valid.txt",
+        vocab_size=32000,
         special_tokens=["<|endoftext|>"],
     )
