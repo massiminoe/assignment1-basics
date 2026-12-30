@@ -2,12 +2,15 @@
 For working through 2.7
 """
 
+import mmap
 import os
 import json
 import time
 
 import tokenizer
 from common import bytes_to_gpt2_unicode
+
+import random
 
 
 def save_vocab(vocab: dict[int, bytes], filepath: str):
@@ -60,7 +63,7 @@ def save_reduced_dataset(
     """
     For trying to work with the owt data with limited memory.
     """
-    
+
     with open(input_path, "rb") as f:
         # Get total file size in bytes
         f.seek(0, os.SEEK_END)
@@ -81,16 +84,92 @@ def save_reduced_dataset(
         f.write(reduced_dataset)
 
 
+def sample_documents(
+    input_path="./data/owt_train.txt",
+    n: int = 10,
+    separator: str = "<|endoftext|>",
+    headroom: int = 4096,
+) -> list[str]:
+    """no edge cases"""
+
+    documents = []
+    separator_bytes = separator.encode("utf-8")
+    separator_len = len(separator_bytes)
+    with open(input_path, "rb") as f:
+
+        # get total size
+        f.seek(0, os.SEEK_END)
+        file_size = f.tell()
+        f.seek(0)
+
+        # now special seeking
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            for _ in range(n):
+                # pick random location, leaving some headroom
+                pos = random.randint(0, file_size - headroom)
+                start = mm.find(separator_bytes, pos) + separator_len
+                end = mm.find(separator_bytes, start)
+                document_bytes = mm[start : end + separator_len]
+                documents.append(document_bytes.decode("utf-8"))
+
+    return documents
+
+
+def run_2_7_a_b():
+    """Would've worked better in a Jupyter notebook.."""
+
+    # instantiate
+    tokenizer_ts = tokenizer.Tokenizer.from_files(
+        "./data/TinyStoriesV2-GPT4-train_vocab.json",
+        "./data/TinyStoriesV2-GPT4-train_merges.txt",
+        special_tokens=["<|endoftext|>"],
+    )
+    tokenizer_owt = tokenizer.Tokenizer.from_files(
+        "./data/owt_valid_vocab.json",
+        "./data/owt_valid_merges.txt",
+        special_tokens=["<|endoftext|>"],
+    )
+
+    # 1. sample documents
+    docs_ts = sample_documents("./data/TinyStoriesV2-GPT4-train.txt")
+    docs_owt = sample_documents("./data/owt_train.txt")
+
+    for tok, t_name in [(tokenizer_ts, 'tokenizer_ts'), (tokenizer_owt, 'tokenizer_owt')]:
+        tok: tokenizer.Tokenizer
+        for docs, d_name in [(docs_ts, 'docs_ts'), (docs_owt, 'docs_owt')]:
+            for doc in docs:
+                tokenizer.encode
+                
+
+    # 2. tokenize
+    # {tokenizer}_..._{document}
+    ts_encoded_ts: list[list[int]] = []
+    ts_encoded_owt: list[list[int]] = []
+    owt_encoded_ts: list[list[int]] = []
+    owt_encoded_owt: list[list[int]] = []
+    for doc in documents_ts:
+        ts_encoded_ts.append(tokenizer_ts.encode(doc))
+        owt_encoded_ts.append(tokenizer_owt.encode(doc))
+    for doc in documents_owt:
+        ts_encoded_owt.append(tokenizer_ts.encode(doc))
+        owt_encoded_owt.append(tokenizer_owt.encode(doc))
+        
+    # 3. analyse
+
+
+
 if __name__ == "__main__":
     # save_reduced_dataset(
     #     input_path="./data/owt_train.txt",
     #     target_mb=1000,
     #     special_tokens=["<|endoftext|>"],
     # )
-    train_and_save_bpe(
-        # input_path="./data/TinyStoriesV2-GPT4-train.txt",
-        # vocab_size=10000,
-        input_path="./data/owt_valid.txt",
-        vocab_size=32000,
-        special_tokens=["<|endoftext|>"],
-    )
+    # train_and_save_bpe(
+    #     # input_path="./data/TinyStoriesV2-GPT4-train.txt",
+    #     # vocab_size=10000,
+    #     input_path="./data/owt_valid.txt",
+    #     vocab_size=32000,
+    #     special_tokens=["<|endoftext|>"],
+    # )
+
+    run_2_7_a_b()
