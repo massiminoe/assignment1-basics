@@ -455,7 +455,17 @@ def train_bpe_v2(
 
     start = time.perf_counter()
     frequency_table = pre_tokenize_v2(input_path, special_tokens)
+    # pre token stats
     print(f"pre_tokenize time: {time.perf_counter() - start:.2f}s")
+    print(f"# of pre_tokens: {sum(frequency_table.values()):,}")
+    print(f"# of unique pre_tokens: {len(frequency_table):,}")
+    print(
+        f"longest pre_token length: {max([len(key) for key in frequency_table.keys()])}"
+    )
+    print(
+        f"mean pre_token length: {sum([len(key) for key in frequency_table.keys()]) / len(frequency_table):.2f}"
+    )
+    #
 
     ####
     # big, do the merging
@@ -466,18 +476,25 @@ def train_bpe_v2(
     start_m1 = time.perf_counter()
     pair_index: dict[tuple[bytes, bytes], set[tuple[bytes]]] = defaultdict(set)
     pair_frequencies: dict[tuple[bytes, bytes], int] = defaultdict(int)
-    pq = MaxIndexedPriorityQueue(valid_priorities=pair_frequencies)
     for pre_token, count in frequency_table.items():
         for i in range(len(pre_token) - 1):
             pair = (pre_token[i], pre_token[i + 1])
             pair_frequencies[pair] += count
-            pq.push(pair, pair_frequencies[pair])
             pair_index[pair].add(pre_token)
-    print(f"m1 time: {time.perf_counter() - start_m1:.2f}s")
+    # generate pq now
+    pq = MaxIndexedPriorityQueue(valid_priorities=pair_frequencies)
+    for pair, count in pair_frequencies.items():
+        pq.push(pair, pair_frequencies[pair])
+    # m1 stats
+    print(f"\n\nm1 time: {time.perf_counter() - start_m1:.2f}s")
+    print(f"heap size: {len(pq.heap)}")
+    print(f"pair count: {len(pair_frequencies)}")
+    #
 
     # big work
     m2a_times = []
     m2b_times = []
+    affected = []
     merges: list[tuple[bytes, bytes]] = []
     with tqdm(total=vocab_size, desc="Vocab size") as pbar:
         pbar.update(curr_vocab_size)
@@ -493,6 +510,8 @@ def train_bpe_v2(
             start_m2b = time.perf_counter()
             pair_index_removals = []  # pair, pre_token
             pair_index_additions = []  # pair, pre_token
+            updated_pairs: set[tuple[bytes, bytes]] = set()  # for pq
+            affected.append(len(pair_index[top_pair]))
             for pre_token in pair_index[top_pair]:
 
                 # 1. create new_pre_token
@@ -518,7 +537,8 @@ def train_bpe_v2(
                         del pair_frequencies[pair]
                     else:
                         pair_frequencies[pair] -= count
-                        pq.push(pair, pair_frequencies[pair])
+                        # pq.push(pair, pair_frequencies[pair])
+                        updated_pairs.add(pair)
                     pair_index_removals.append([pair, pre_token])
                 del frequency_table[pre_token]
 
@@ -526,7 +546,8 @@ def train_bpe_v2(
                 for i in range(len(new_pre_token) - 1):
                     pair = (new_pre_token[i], new_pre_token[i + 1])
                     pair_frequencies[pair] += count
-                    pq.push(pair, pair_frequencies[pair])
+                    # pq.push(pair, pair_frequencies[pair])
+                    updated_pairs.add(pair)
                     pair_index_additions.append([pair, new_pre_token])
                 frequency_table[new_pre_token] = count
 
@@ -535,6 +556,8 @@ def train_bpe_v2(
                 pair_index[pair].discard(pre_token)
             for pair, pre_token in pair_index_additions:
                 pair_index[pair].add(pre_token)
+            for pair in updated_pairs:
+                pq.push(pair, pair_frequencies[pair])
 
             m2b_times.append(time.perf_counter() - start_m2b)
 
@@ -542,6 +565,12 @@ def train_bpe_v2(
             vocab[curr_vocab_size] = top_pair_bytes
             curr_vocab_size += 1
             pbar.update()
+
+            # print stats periodically
+            if curr_vocab_size % 10 == 0:
+                print(
+                    f"{curr_vocab_size:>5} | m2a {m2a_times[-1]:.2f} | m2b {m2b_times[-1]:.2f} | aff {affected[-1]:>6,} | heap size {len(pq.heap):>9,}"
+                )
 
     print(f"m2a total: {sum(m2a_times):.2f}s")
     print(f"m2b total: {sum(m2b_times):.2f}s")
