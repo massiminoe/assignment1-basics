@@ -113,3 +113,8 @@ class RMSNorm(nn.Module):
         rms_inv = torch.rsqrt(mean_square + self.eps)
         result = einsum(x, self.g, rms_inv, "... d_model, d_model, ... -> ... d_model")
         return result.to(in_dtype)
+
+
+class SiLU(nn.Module):
+    def forward(self, x):
+        return x * torch.sigmoid(x)
