@@ -566,11 +566,11 @@ def train_bpe_v2(
             curr_vocab_size += 1
             pbar.update()
 
-            # print stats periodically
-            if curr_vocab_size % 10 == 0:
-                print(
-                    f"{curr_vocab_size:>5} | m2a {m2a_times[-1]:.2f} | m2b {m2b_times[-1]:.2f} | aff {affected[-1]:>6,} | heap size {len(pq.heap):>9,}"
-                )
+            # print stats periodically - debug
+            # if curr_vocab_size % 10 == 0:
+            #     print(
+            #         f"{curr_vocab_size:>5} | m2a {m2a_times[-1]:.2f} | m2b {m2b_times[-1]:.2f} | aff {affected[-1]:>6,} | heap size {len(pq.heap):>9,}"
+            #     )
 
     print(f"m2a total: {sum(m2a_times):.2f}s")
     print(f"m2b total: {sum(m2b_times):.2f}s")

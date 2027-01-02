@@ -138,21 +138,9 @@ def run_2_7_a_b():
         tok: tokenizer.Tokenizer
         for docs, d_name in [(docs_ts, 'docs_ts'), (docs_owt, 'docs_owt')]:
             for doc in docs:
-                tokenizer.encode
-                
+                doc_enc = tok.encode(doc)
 
-    # 2. tokenize
-    # {tokenizer}_..._{document}
-    ts_encoded_ts: list[list[int]] = []
-    ts_encoded_owt: list[list[int]] = []
-    owt_encoded_ts: list[list[int]] = []
-    owt_encoded_owt: list[list[int]] = []
-    for doc in documents_ts:
-        ts_encoded_ts.append(tokenizer_ts.encode(doc))
-        owt_encoded_ts.append(tokenizer_owt.encode(doc))
-    for doc in documents_owt:
-        ts_encoded_owt.append(tokenizer_ts.encode(doc))
-        owt_encoded_owt.append(tokenizer_owt.encode(doc))
+    # TODO
         
     # 3. analyse
 
@@ -164,12 +152,12 @@ if __name__ == "__main__":
     #     target_mb=1000,
     #     special_tokens=["<|endoftext|>"],
     # )
-    # train_and_save_bpe(
-    #     # input_path="./data/TinyStoriesV2-GPT4-train.txt",
-    #     # vocab_size=10000,
-    #     input_path="./data/owt_valid.txt",
-    #     vocab_size=32000,
-    #     special_tokens=["<|endoftext|>"],
-    # )
+    train_and_save_bpe(
+        # input_path="./data/TinyStoriesV2-GPT4-train.txt",
+        # vocab_size=10000,
+        input_path="./data/owt_train.txt",
+        vocab_size=32000,
+        special_tokens=["<|endoftext|>"],
+    )
 
-    run_2_7_a_b()
+    # run_2_7_a_b()
