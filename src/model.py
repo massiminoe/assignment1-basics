@@ -40,3 +40,41 @@ class Linear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return einsum(x, self.W, "... d_in, d_out d_in -> ... d_out")
+
+
+class Embedding(nn.Module):
+
+    def __init__(
+        self,
+        num_embeddings: int,
+        embedding_dim: int,
+        device: torch.device | None = None,
+        dtype: torch.dtype | None = None,
+    ):
+        """
+        num_embeddings: int Size of the vocabulary
+        embedding_dim: int Dimension of the embedding vectors, i.e., d_model
+        device: torch.device | None = None Device to store the parameters on
+        dtype: torch.dtype | None = None Data type of the parameters
+        """
+        super().__init__()
+        self.num_embeddings = num_embeddings
+        self.embedding_dim = embedding_dim
+        self.device = device
+        self.dtype = dtype
+
+        self.E = self._init_params()
+
+    def _init_params(self) -> nn.Parameter:
+        params = nn.Parameter(
+            torch.empty(
+                [self.num_embeddings, self.embedding_dim],
+                dtype=self.dtype,
+                device=self.device,
+            )
+        )
+        nn.init.trunc_normal_(params, mean=0, std=1, a=-3, b=3)
+        return params
+
+    def forward(self, x: torch.LongTensor) -> torch.Tensor:
+        return self.E[x]

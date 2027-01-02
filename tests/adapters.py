@@ -38,7 +38,7 @@ def run_linear(
     )
     with torch.no_grad():
         linear.W.copy_(weights)
-    
+
     return linear(in_features)
 
 
@@ -61,7 +61,10 @@ def run_embedding(
         Float[Tensor, "... d_model"]: Batch of embeddings returned by your Embedding layer.
     """
 
-    raise NotImplementedError
+    emb = model.Embedding(vocab_size, d_model)
+    with torch.no_grad():
+        emb.E.copy_(weights)
+    return emb(token_ids)
 
 
 def run_swiglu(
