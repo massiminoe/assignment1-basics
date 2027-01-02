@@ -10,6 +10,7 @@ from jaxtyping import Bool, Float, Int
 from torch import Tensor
 
 from src import tokenizer
+from src import model
 
 
 def run_linear(
@@ -31,7 +32,14 @@ def run_linear(
         Float[Tensor, "... d_out"]: The transformed output of your linear module.
     """
 
-    raise NotImplementedError
+    linear = model.Linear(
+        d_in,
+        d_out,
+    )
+    with torch.no_grad():
+        linear.W.copy_(weights)
+    
+    return linear(in_features)
 
 
 def run_embedding(
