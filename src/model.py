@@ -118,3 +118,38 @@ class RMSNorm(nn.Module):
 class SiLU(nn.Module):
     def forward(self, x):
         return x * torch.sigmoid(x)
+
+
+class SwiGLU(nn.Module):
+    def __init__(
+        self,
+        d_model: int,
+        d_ff: int,
+        device: torch.device | None = None,
+        dtype: torch.dtype | None = None,
+    ):
+        """Given the weights of a SwiGLU network, return
+        the output of your implementation with these weights.
+
+        Args:
+            d_model (int): Dimensionality of the feedforward input and output.
+            d_ff (int): Dimensionality of the up-project happening internally to your swiglu.
+            device: torch.device | None = None Device to store the parameters on
+            dtype: torch.dtype | None = None Data type of the parameters
+
+        Returns:
+            Float[Tensor, "... d_model"]: Output embeddings of the same shape as the input embeddings.
+        """
+        super().__init__()
+        self.d_model = d_model
+        self.d_ff = d_ff
+        self.device = device
+        self.dtype = dtype
+
+        self.silu = SiLU()
+        self.w1 = Linear(d_model, d_ff, device, dtype)
+        self.w2 = Linear(d_ff, d_model, device, dtype)
+        self.w3 = Linear(d_model, d_ff, device, dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.w2(self.silu(self.w1(x)) * self.w3(x))
