@@ -84,5 +84,43 @@ A number of optimisations were implemented for the "merging" steps; previously w
 
 #### train_bpe_expts_owt
 
-Don't have quite enough RAM to run the full OpenWebText train set. I do expect it would meet
-the requirements (and time comfortably), but not going to rent a machine for this one.
+Ran in 45 minutes on my laptop (24 GB RAM).
+
+
+### 2.7
+
+(a)
+
+Looking at the combinations:
+
+```
+tokenizer_ts  | docs_ts  : 4.13 bytes/token
+tokenizer_owt | docs_owt: 4.44 bytes/token
+```
+
+OWT's is highest. It is unclear how much of this is explained by having
+a larger vocabulary versus training on more data.
+
+(b)
+
+```
+tokenizer_ts  | docs_owt : 3.24 bytes/token
+tokenizer_owt | docs_ts : 4.02 bytes/token
+```
+
+OWT performs better on the out-of-distribution set. Some possible explanations: larger vocab, benefits of larger training corpus, TinyStories is "easier." 
+
+(c)
+
+```
+Processed 49,376,383 bytes in 28.32s
+Estimated throughput: 1,743,753.14 bytes/second
+Pile duration estimate: 473,117.43s
+```
+
+About 131 hours for Pile on a single process.
+
+(d)
+
+`uint16` has enough space for 32K unique positive integers, and is the smallest standard size with that property.
+

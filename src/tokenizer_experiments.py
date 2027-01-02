@@ -6,11 +6,11 @@ import mmap
 import os
 import json
 import time
-
-import tokenizer
-from common import bytes_to_gpt2_unicode
-
 import random
+from collections import defaultdict
+
+from src import tokenizer
+from src.common import bytes_to_gpt2_unicode
 
 
 def save_vocab(vocab: dict[int, bytes], filepath: str):
@@ -125,39 +125,73 @@ def run_2_7_a_b():
         special_tokens=["<|endoftext|>"],
     )
     tokenizer_owt = tokenizer.Tokenizer.from_files(
-        "./data/owt_valid_vocab.json",
-        "./data/owt_valid_merges.txt",
+        "./data/owt_train_vocab.json",
+        "./data/owt_train_merges.txt",
         special_tokens=["<|endoftext|>"],
     )
 
-    # 1. sample documents
-    docs_ts = sample_documents("./data/TinyStoriesV2-GPT4-train.txt")
-    docs_owt = sample_documents("./data/owt_train.txt")
+    # we can do a bit more than just 10
+    docs_ts = sample_documents("./data/TinyStoriesV2-GPT4-train.txt", n=1000)
+    docs_owt = sample_documents("./data/owt_train.txt", n=1000)
 
-    for tok, t_name in [(tokenizer_ts, 'tokenizer_ts'), (tokenizer_owt, 'tokenizer_owt')]:
+    ratios = defaultdict(list[float])
+    for tok, t_name in [
+        (tokenizer_ts, "tokenizer_ts"),
+        (tokenizer_owt, "tokenizer_owt"),
+    ]:
         tok: tokenizer.Tokenizer
-        for docs, d_name in [(docs_ts, 'docs_ts'), (docs_owt, 'docs_owt')]:
+        for docs, d_name in [(docs_ts, "docs_ts"), (docs_owt, "docs_owt")]:
             for doc in docs:
+                num_bytes = len(doc.encode("utf-8"))
                 doc_enc = tok.encode(doc)
+                num_tokens = len(doc_enc)
+                ratio = num_bytes / num_tokens
+                ratios[t_name + " | " + d_name].append(ratio)
 
-    # TODO
-        
-    # 3. analyse
+    for key, value in ratios.items():
+        print(f"{key:<24}: {sum(value) / len(value):.2f} bytes/token")
 
 
+def run_2_7_c():
+    tokenizer_owt = tokenizer.Tokenizer.from_files(
+        "./data/owt_train_vocab.json",
+        "./data/owt_train_merges.txt",
+        special_tokens=["<|endoftext|>"],
+    )
 
-if __name__ == "__main__":
+    n = 10_000
+    docs = sample_documents("./data/owt_train.txt", n=n)
+
+    # first, count the total bytes outside of the main loop to isolate timing
+    total_bytes = 0
+    for doc in docs:
+        total_bytes += len(doc.encode("utf-8"))
+
+    # now time it
+    start = time.perf_counter()
+    for doc in docs:
+        tokenizer_owt.encode(doc)
+    duration = time.perf_counter() - start
+    throughput = total_bytes / duration
+
+    print(f"Processed {total_bytes:,} bytes in {duration:.2f}s")
+    print(f"Estimated throughput: {throughput:,.2f} bytes/second")
+    print(f"Pile duration estimate: {825_000_000_000 / throughput:,.2f}s")
+
+
+if __name__ == "__main__":  #
     # save_reduced_dataset(
     #     input_path="./data/owt_train.txt",
     #     target_mb=1000,
     #     special_tokens=["<|endoftext|>"],
     # )
-    train_and_save_bpe(
-        # input_path="./data/TinyStoriesV2-GPT4-train.txt",
-        # vocab_size=10000,
-        input_path="./data/owt_train.txt",
-        vocab_size=32000,
-        special_tokens=["<|endoftext|>"],
-    )
+    # train_and_save_bpe(
+    #     # input_path="./data/TinyStoriesV2-GPT4-train.txt",
+    #     # vocab_size=10000,
+    #     input_path="./data/owt_train.txt",
+    #     vocab_size=32000,
+    #     special_tokens=["<|endoftext|>"],
+    # )
 
     # run_2_7_a_b()
+    run_2_7_c()

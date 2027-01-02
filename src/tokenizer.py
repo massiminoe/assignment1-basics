@@ -7,7 +7,7 @@ from typing import BinaryIO, Iterable, Iterator
 import multiprocessing as mp
 from collections import defaultdict
 
-from common import gpt2_unicode_to_bytes
+from src.common import gpt2_unicode_to_bytes
 
 from tqdm import tqdm
 
