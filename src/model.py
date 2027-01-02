@@ -78,3 +78,38 @@ class Embedding(nn.Module):
 
     def forward(self, x: torch.LongTensor) -> torch.Tensor:
         return self.E[x]
+
+
+class RMSNorm(nn.Module):
+    def __init__(
+        self,
+        d_model: int,
+        eps: float = 1e-5,
+        device: torch.device | None = None,
+        dtype: torch.dtype | None = None,
+    ):
+        """
+        d_model: int Hidden dimension of the model
+        eps: float = 1e-5 Epsilon value for numerical stability
+        device: torch.device | None = None Device to store the parameters on
+        dtype: torch.dtype | None = None Data type of the parameters
+        """
+        super().__init__()
+        self.d_model = d_model
+        self.eps = eps
+        self.device = device
+        self.dtype = dtype
+
+        self.g = self._init_params()
+
+    def _init_params(self) -> nn.Parameter:
+        params = torch.ones(self.d_model, dtype=self.dtype, device=self.device)
+        return nn.Parameter(params)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        in_dtype = x.dtype
+        x = x.to(torch.float32)  # upcast for squaring
+        mean_square = reduce(x**2, "... d_model -> ...", "mean")
+        rms_inv = torch.rsqrt(mean_square + self.eps)
+        result = einsum(x, self.g, rms_inv, "... d_model, d_model, ... -> ... d_model")
+        return result.to(in_dtype)
